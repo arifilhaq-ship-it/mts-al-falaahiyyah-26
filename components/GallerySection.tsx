@@ -3,7 +3,9 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import SectionHeading from "./SectionHeading";
+import GalleryMediaPlayer from "./GalleryMediaPlayer";
 import { GalleryItem } from "@/lib/types";
+import { isVideoGalleryItem, isDirectVideoUrl, getPlayableMedia } from "@/lib/media-utils";
 import { Eye, X, Calendar, ArrowRight } from "./Icons";
 
 interface GallerySectionProps {
@@ -12,15 +14,17 @@ interface GallerySectionProps {
 
 export default function GallerySection({ gallery }: GallerySectionProps) {
   const [selectedPhoto, setSelectedPhoto] = useState<GalleryItem | null>(null);
-  const [showEmbedInModal, setShowEmbedInModal] = useState(false);
+  const [showPlayerInModal, setShowPlayerInModal] = useState(false);
   const displayItems = gallery.slice(0, 6);
 
   const handleOpenItem = (item: GalleryItem) => {
     setSelectedPhoto(item);
-    if (item.sourceType === "youtube" || (!item.imageUrl && item.embedUrl)) {
-      setShowEmbedInModal(true);
+    const isVideo = isVideoGalleryItem(item);
+    const hasPlayable = Boolean(getPlayableMedia(item));
+    if (isVideo || (!item.imageUrl && hasPlayable)) {
+      setShowPlayerInModal(true);
     } else {
-      setShowEmbedInModal(false);
+      setShowPlayerInModal(false);
     }
   };
 
@@ -73,65 +77,106 @@ export default function GallerySection({ gallery }: GallerySectionProps) {
         />
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 items-start">
-          {displayItems.map((item) => (
-            <div
-              key={item.id}
-              onClick={() => handleOpenItem(item)}
-              className="group relative bg-white rounded-2xl overflow-hidden border border-slate-200/80 cursor-pointer shadow-sm hover:shadow-xl transition-all duration-300 flex flex-col"
-            >
-              <div className="relative bg-slate-100 overflow-hidden flex items-center justify-center">
-                {item.imageUrl ? (
-                  <img
-                    src={item.imageUrl}
-                    alt={item.title}
-                    className="w-full h-auto max-h-[460px] object-contain group-hover:scale-[1.02] transition-transform duration-500"
-                  />
-                ) : item.embedUrl ? (
-                  <div className="w-full aspect-[4/3]">
-                    <iframe
-                      src={item.embedUrl}
-                      title={item.title}
-                      className="w-full h-full border-0 pointer-events-none"
-                      loading="lazy"
+          {displayItems.map((item) => {
+            const isVideo = isVideoGalleryItem(item);
+            const directVidSrc =
+              item.videoUrl || (isDirectVideoUrl(item.imageUrl) ? item.imageUrl : "");
+            const thumbImg =
+              item.imageUrl && !isDirectVideoUrl(item.imageUrl) ? item.imageUrl : "";
+
+            return (
+              <div
+                key={item.id}
+                onClick={() => handleOpenItem(item)}
+                className="group relative bg-white rounded-2xl overflow-hidden border border-slate-200/80 cursor-pointer shadow-sm hover:shadow-xl transition-all duration-300 flex flex-col"
+              >
+                <div className="relative bg-slate-900/5 overflow-hidden flex items-center justify-center min-h-[200px]">
+                  {thumbImg ? (
+                    <img
+                      src={thumbImg}
+                      alt={item.title}
+                      className="w-full h-auto max-h-[460px] object-contain group-hover:scale-[1.02] transition-transform duration-500"
                     />
+                  ) : directVidSrc ? (
+                    <video
+                      src={directVidSrc}
+                      muted
+                      playsInline
+                      preload="metadata"
+                      className="w-full h-auto max-h-[460px] object-contain bg-black pointer-events-none"
+                    />
+                  ) : item.embedUrl ? (
+                    <div className="w-full aspect-video bg-slate-950">
+                      <iframe
+                        src={item.embedUrl}
+                        title={item.title}
+                        className="w-full h-full border-0 pointer-events-none"
+                        loading="lazy"
+                      />
+                    </div>
+                  ) : (
+                    <div className="w-full aspect-[4/3] flex items-center justify-center bg-emerald-950 text-emerald-200 text-xs font-bold">
+                      Dokumentasi MTs Al Falaahiyyah
+                    </div>
+                  )}
+
+                  {/* Overlay Tombol Play untuk Item Video */}
+                  {isVideo && (
+                    <div className="absolute inset-0 bg-black/25 group-hover:bg-black/40 transition-colors flex items-center justify-center">
+                      <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-amber-500/95 group-hover:bg-amber-400 text-emerald-950 flex items-center justify-center shadow-2xl ring-4 ring-white/40 group-hover:scale-110 transition-transform duration-300">
+                        <svg className="w-7 h-7 ml-1" viewBox="0 0 24 24" fill="currentColor">
+                          <polygon points="6 4 20 12 6 20 6 4" />
+                        </svg>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="absolute top-3 left-3 z-10 flex flex-wrap items-center gap-1.5">
+                    <span className="bg-black/65 backdrop-blur-sm text-amber-300 text-[10px] font-bold px-2.5 py-1 rounded-full">
+                      {item.category}
+                    </span>
+                    {isVideo && (
+                      <span className="bg-amber-500 text-emerald-950 text-[10px] font-black px-2.5 py-0.5 rounded-full shadow-md">
+                        ▶ Video
+                      </span>
+                    )}
+                    {renderPlatformBadge(item.sourceType)}
                   </div>
-                ) : (
-                  <div className="w-full aspect-[4/3] flex items-center justify-center bg-emerald-950 text-emerald-200 text-xs font-bold">
-                    Dokumentasi MTs Al Falaahiyyah
-                  </div>
-                )}
 
-                <div className="absolute top-3 left-3 z-10 flex items-center gap-1.5">
-                  <span className="bg-black/65 backdrop-blur-sm text-amber-300 text-[10px] font-bold px-2.5 py-1 rounded-full">
-                    {item.category}
-                  </span>
-                  {renderPlatformBadge(item.sourceType)}
-                </div>
-
-                {/* View Icon Badge */}
-                <div className="absolute top-3 right-3 w-8 h-8 rounded-full bg-black/40 backdrop-blur-sm text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity duration-300">
-                  <Eye className="w-4 h-4" />
-                </div>
-              </div>
-
-              <div className="p-4 flex-1 flex flex-col justify-between">
-                <div>
-                  <h4 className="font-bold text-slate-900 text-base leading-snug line-clamp-1 group-hover:text-emerald-800 transition-colors">
-                    {item.title}
-                  </h4>
-                  {item.description && (
-                    <p className="text-xs text-slate-600 line-clamp-2 mt-1 leading-relaxed whitespace-pre-line">
-                      {item.description}
-                    </p>
+                  {/* View Icon Badge */}
+                  {!isVideo && (
+                    <div className="absolute top-3 right-3 w-8 h-8 rounded-full bg-black/40 backdrop-blur-sm text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity duration-300">
+                      <Eye className="w-4 h-4" />
+                    </div>
                   )}
                 </div>
-                <div className="flex items-center gap-1.5 text-xs text-slate-400 mt-3 pt-2.5 border-t border-slate-100">
-                  <Calendar className="w-3.5 h-3.5" />
-                  <span>{item.date}</span>
+
+                <div className="p-4 flex-1 flex flex-col justify-between">
+                  <div>
+                    <h4 className="font-bold text-slate-900 text-base leading-snug line-clamp-1 group-hover:text-emerald-800 transition-colors">
+                      {item.title}
+                    </h4>
+                    {item.description && (
+                      <p className="text-xs text-slate-600 line-clamp-2 mt-1 leading-relaxed whitespace-pre-line">
+                        {item.description}
+                      </p>
+                    )}
+                  </div>
+                  <div className="flex items-center justify-between text-xs text-slate-400 mt-3 pt-2.5 border-t border-slate-100">
+                    <div className="flex items-center gap-1.5">
+                      <Calendar className="w-3.5 h-3.5" />
+                      <span>{item.date}</span>
+                    </div>
+                    {isVideo && (
+                      <span className="text-[11px] font-bold text-emerald-700">
+                        ▶ Putar Video
+                      </span>
+                    )}
+                  </div>
                 </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
 
         <div className="text-center mt-10">
@@ -155,38 +200,23 @@ export default function GallerySection({ gallery }: GallerySectionProps) {
             className="relative bg-white rounded-2xl overflow-hidden max-w-3xl w-full max-h-[92vh] flex flex-col shadow-2xl overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="relative bg-slate-900 shrink-0 flex items-center justify-center">
-              {showEmbedInModal && selectedPhoto.embedUrl ? (
-                <div className="w-full aspect-[16/10]">
-                  <iframe
-                    src={selectedPhoto.embedUrl}
-                    title={selectedPhoto.title}
-                    className="w-full h-full border-0 bg-white"
-                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                    allowFullScreen
-                  />
-                </div>
-              ) : selectedPhoto.imageUrl ? (
+            <div className="relative bg-slate-950 shrink-0 flex items-center justify-center">
+              {showPlayerInModal && getPlayableMedia(selectedPhoto) ? (
+                <GalleryMediaPlayer item={selectedPhoto} autoplay />
+              ) : selectedPhoto.imageUrl && !isDirectVideoUrl(selectedPhoto.imageUrl) ? (
                 <img
                   src={selectedPhoto.imageUrl}
                   alt={selectedPhoto.title}
                   className="w-full h-auto max-h-[75vh] object-contain"
                 />
-              ) : selectedPhoto.embedUrl ? (
-                <div className="w-full aspect-[16/10]">
-                  <iframe
-                    src={selectedPhoto.embedUrl}
-                    title={selectedPhoto.title}
-                    className="w-full h-full border-0 bg-white"
-                    allowFullScreen
-                  />
-                </div>
+              ) : getPlayableMedia(selectedPhoto) ? (
+                <GalleryMediaPlayer item={selectedPhoto} autoplay />
               ) : null}
 
               <button
                 type="button"
                 onClick={() => setSelectedPhoto(null)}
-                className="absolute top-4 right-4 w-9 h-9 rounded-full bg-black/60 text-white flex items-center justify-center hover:bg-black transition-colors z-10"
+                className="absolute top-4 right-4 w-9 h-9 rounded-full bg-black/70 text-white flex items-center justify-center hover:bg-black transition-colors z-10"
                 aria-label="Tutup"
               >
                 <X className="w-5 h-5" />
@@ -199,21 +229,28 @@ export default function GallerySection({ gallery }: GallerySectionProps) {
                   <span className="bg-emerald-100 text-emerald-800 font-bold px-2.5 py-0.5 rounded-full">
                     {selectedPhoto.category}
                   </span>
+                  {isVideoGalleryItem(selectedPhoto) && (
+                    <span className="bg-amber-100 text-amber-900 font-bold px-2.5 py-0.5 rounded-full">
+                      ▶ Video
+                    </span>
+                  )}
                   {renderPlatformBadge(selectedPhoto.sourceType)}
                   <span>•</span>
                   <span>{selectedPhoto.date}</span>
                 </div>
 
                 <div className="flex items-center gap-2">
-                  {selectedPhoto.embedUrl && selectedPhoto.imageUrl && (
-                    <button
-                      type="button"
-                      onClick={() => setShowEmbedInModal(!showEmbedInModal)}
-                      className="text-xs font-bold px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 transition-colors"
-                    >
-                      {showEmbedInModal ? "Tampilkan Foto" : "Tampilkan Postingan Interaktif"}
-                    </button>
-                  )}
+                  {getPlayableMedia(selectedPhoto) &&
+                    selectedPhoto.imageUrl &&
+                    !isDirectVideoUrl(selectedPhoto.imageUrl) && (
+                      <button
+                        type="button"
+                        onClick={() => setShowPlayerInModal(!showPlayerInModal)}
+                        className="text-xs font-bold px-3 py-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-950 transition-colors"
+                      >
+                        {showPlayerInModal ? "Tampilkan Foto Sampul" : "▶ Putar Video / Interaktif"}
+                      </button>
+                    )}
 
                   {selectedPhoto.sourceUrl && (
                     <a
@@ -229,6 +266,8 @@ export default function GallerySection({ gallery }: GallerySectionProps) {
                         ? "Facebook"
                         : selectedPhoto.sourceType === "youtube"
                         ? "YouTube"
+                        : selectedPhoto.sourceType === "tiktok"
+                        ? "TikTok"
                         : "Sumber"}{" "}
                       &rarr;
                     </a>

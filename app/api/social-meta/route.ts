@@ -239,9 +239,11 @@ export async function POST(request: Request) {
         success: true,
         data: {
           sourceType: "youtube",
+          mediaType: "video",
           sourceUrl: validUrl.toString(),
           embedUrl,
           imageUrl,
+          videoUrl: "",
           title: title || "Dokumentasi Video YouTube MTs Al Falaahiyyah",
           description: description || title || "",
         },
@@ -265,14 +267,16 @@ export async function POST(request: Request) {
       }
 
       const cleanIgUrl = `https://www.instagram.com/${igInfo.type}/${igInfo.shortcode}/`;
-      const embedUrl = `https://www.instagram.com/${igInfo.type}/${igInfo.shortcode}/embed/captioned/`;
+      const embedUrl = `https://www.instagram.com/${igInfo.type}/${igInfo.shortcode}/embed/`;
+      const scrapeEmbedUrl = `https://www.instagram.com/${igInfo.type}/${igInfo.shortcode}/embed/captioned/`;
 
       let caption = "";
       let rawImageUrl = "";
+      let isVideo = igInfo.type === "reel" || igInfo.type === "tv";
 
       // Lapisan 1: Ambil dari endpoint Embed Captioned Instagram
       try {
-        const embedRes = await fetch(embedUrl, {
+        const embedRes = await fetch(scrapeEmbedUrl, {
           headers: {
             "User-Agent":
               "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
@@ -284,6 +288,14 @@ export async function POST(request: Request) {
 
         if (embedRes.ok) {
           const embedHtml = await embedRes.text();
+
+          if (
+            /"is_video"\s*:\s*true/i.test(embedHtml) ||
+            /EmbeddedMediaVideo/i.test(embedHtml) ||
+            /<video\b/i.test(embedHtml)
+          ) {
+            isVideo = true;
+          }
 
           const imgMatch =
             embedHtml.match(/class=["'][^"']*EmbeddedMediaImage[^"']*["'][^>]+src=["']([^"']+)["']/i) ||
@@ -328,7 +340,7 @@ export async function POST(request: Request) {
       }
 
       // Lapisan 2: Ambil OpenGraph meta dengan Crawler User-Agent
-      if (!caption || !rawImageUrl) {
+      if (!caption || !rawImageUrl || !isVideo) {
         try {
           const ogRes = await fetch(cleanIgUrl, {
             headers: {
@@ -342,7 +354,12 @@ export async function POST(request: Request) {
             const ogDesc = extractMetaContent(ogHtml, ["og:description", "twitter:description", "description"]);
             const ogTitle = extractMetaContent(ogHtml, ["og:title", "twitter:title"]);
             const ogImg = extractMetaContent(ogHtml, ["og:image", "twitter:image"]);
+            const ogType = extractMetaContent(ogHtml, ["og:type"]);
+            const ogVid = extractMetaContent(ogHtml, ["og:video", "og:video:secure_url"]);
 
+            if (ogType.toLowerCase().includes("video") || Boolean(ogVid)) {
+              isVideo = true;
+            }
             if (!rawImageUrl && ogImg) {
               rawImageUrl = ogImg;
             }
@@ -369,6 +386,9 @@ export async function POST(request: Request) {
               if (!rawImageUrl && mlData.image?.url) {
                 rawImageUrl = mlData.image.url;
               }
+              if (mlData.video?.url) {
+                isVideo = true;
+              }
               if (!caption && (mlData.description || mlData.title)) {
                 caption = cleanInstagramCaption(mlData.description || mlData.title);
               }
@@ -386,9 +406,11 @@ export async function POST(request: Request) {
         success: true,
         data: {
           sourceType: "instagram",
+          mediaType: isVideo ? "video" : "image",
           sourceUrl: cleanIgUrl,
           embedUrl,
           imageUrl: finalImageUrl,
+          videoUrl: "",
           title: shortTitle,
           description: caption,
         },
@@ -399,15 +421,14 @@ export async function POST(request: Request) {
     // 3. FACEBOOK HANDLER
     // =========================================================================
     if (platform === "facebook") {
-      const fbUrl = validUrl.toString();
-      const isVideo =
+      let fbUrl = validUrl.toString();
+      let isVideo =
         fbUrl.includes("/videos/") ||
         fbUrl.includes("/reel/") ||
         fbUrl.includes("/watch") ||
-        fbUrl.includes("fb.watch");
-      const embedUrl = isVideo
-        ? `https://www.facebook.com/plugins/video.php?href=${encodeURIComponent(fbUrl)}&show_text=true&width=500`
-        : `https://www.facebook.com/plugins/post.php?href=${encodeURIComponent(fbUrl)}&show_text=true&width=500`;
+        fbUrl.includes("fb.watch") ||
+        fbUrl.includes("/share/v/") ||
+        fbUrl.includes("/share/r/");
 
       let caption = "";
       let rawImageUrl = "";
@@ -422,12 +443,29 @@ export async function POST(request: Request) {
           cache: "no-store",
         });
 
+        if (fbRes.url && fbRes.url.startsWith("http")) {
+          const finalFbUrl = fbRes.url;
+          if (
+            finalFbUrl.includes("/videos/") ||
+            finalFbUrl.includes("/reel/") ||
+            finalFbUrl.includes("/watch")
+          ) {
+            isVideo = true;
+            fbUrl = finalFbUrl;
+          }
+        }
+
         if (fbRes.ok) {
           const fbHtml = await fbRes.text();
           const ogDesc = extractMetaContent(fbHtml, ["og:description", "twitter:description", "description"]);
           const ogTitle = extractMetaContent(fbHtml, ["og:title", "twitter:title"]);
           const ogImg = extractMetaContent(fbHtml, ["og:image", "twitter:image"]);
+          const ogType = extractMetaContent(fbHtml, ["og:type"]);
+          const ogVid = extractMetaContent(fbHtml, ["og:video", "og:video:secure_url"]);
 
+          if (ogType.toLowerCase().includes("video") || Boolean(ogVid)) {
+            isVideo = true;
+          }
           if (ogImg) rawImageUrl = ogImg;
           caption = cleanFacebookCaption(ogDesc, ogTitle);
         }
@@ -448,6 +486,9 @@ export async function POST(request: Request) {
               if (!rawImageUrl && mlData.image?.url) {
                 rawImageUrl = mlData.image.url;
               }
+              if (mlData.video?.url) {
+                isVideo = true;
+              }
               if (!caption) {
                 caption = cleanFacebookCaption(mlData.description || "", mlData.title || "");
               }
@@ -458,6 +499,10 @@ export async function POST(request: Request) {
         }
       }
 
+      const embedUrl = isVideo
+        ? `https://www.facebook.com/plugins/video.php?href=${encodeURIComponent(fbUrl)}&show_text=false&width=500`
+        : `https://www.facebook.com/plugins/post.php?href=${encodeURIComponent(fbUrl)}&show_text=true&width=500`;
+
       const finalImageUrl = rawImageUrl ? await fetchImageAsDataUrl(rawImageUrl) : "";
       const shortTitle = deriveShortTitle(caption, "Facebook");
 
@@ -465,9 +510,11 @@ export async function POST(request: Request) {
         success: true,
         data: {
           sourceType: "facebook",
+          mediaType: isVideo ? "video" : "image",
           sourceUrl: fbUrl,
           embedUrl,
           imageUrl: finalImageUrl,
+          videoUrl: "",
           title: shortTitle,
           description: caption,
         },
@@ -478,10 +525,30 @@ export async function POST(request: Request) {
     // 4. TIKTOK HANDLER
     // =========================================================================
     if (platform === "tiktok") {
-      const tkUrl = validUrl.toString();
+      let tkUrl = validUrl.toString();
       let caption = "";
       let rawImageUrl = "";
       let embedUrl = "";
+
+      // Jika tautan pendek (vt.tiktok.com / vm.tiktok.com), ikuti redirect dulu
+      if (tkUrl.includes("vt.tiktok.com") || tkUrl.includes("vm.tiktok.com")) {
+        try {
+          const redRes = await fetch(tkUrl, {
+            method: "GET",
+            redirect: "follow",
+            headers: {
+              "User-Agent":
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+            },
+            cache: "no-store",
+          });
+          if (redRes.url && redRes.url.includes("tiktok.com")) {
+            tkUrl = redRes.url;
+          }
+        } catch {
+          // abaikan
+        }
+      }
 
       const videoIdMatch = tkUrl.match(/\/video\/(\d+)/);
       if (videoIdMatch?.[1]) {
@@ -532,9 +599,11 @@ export async function POST(request: Request) {
         success: true,
         data: {
           sourceType: "tiktok",
+          mediaType: "video",
           sourceUrl: tkUrl,
           embedUrl,
           imageUrl: finalImageUrl,
+          videoUrl: "",
           title: shortTitle,
           description: caption,
         },
@@ -542,12 +611,76 @@ export async function POST(request: Request) {
     }
 
     // =========================================================================
-    // 5. MEDIA SOSIAL / TAUTAN ARTIKEL LAINNYA (Twitter/X, Threads, Web, dll.)
+    // 5. VIDEO LANGSUNG (.mp4/.webm/.mov), GOOGLE DRIVE, VIMEO, & MEDIA LAINNYA
     // =========================================================================
     const otherUrl = validUrl.toString();
+    const cleanLower = otherUrl.toLowerCase().split("?")[0].split("#")[0];
+
+    // 5a. Tautan file video langsung (.mp4, .webm, .ogg, .mov)
+    if (
+      cleanLower.endsWith(".mp4") ||
+      cleanLower.endsWith(".webm") ||
+      cleanLower.endsWith(".ogg") ||
+      cleanLower.endsWith(".mov") ||
+      cleanLower.endsWith(".m4v")
+    ) {
+      return NextResponse.json({
+        success: true,
+        data: {
+          sourceType: "social",
+          mediaType: "video",
+          sourceUrl: otherUrl,
+          embedUrl: "",
+          imageUrl: "",
+          videoUrl: otherUrl,
+          title: "Video Dokumentasi MTs Al Falaahiyyah",
+          description: "",
+        },
+      });
+    }
+
+    // 5b. Google Drive Video
+    const gdriveMatch =
+      otherUrl.match(/drive\.google\.com\/file\/d\/([A-Za-z0-9_-]+)/i) ||
+      otherUrl.match(/drive\.google\.com\/open\?id=([A-Za-z0-9_-]+)/i);
+    if (gdriveMatch?.[1]) {
+      return NextResponse.json({
+        success: true,
+        data: {
+          sourceType: "social",
+          mediaType: "video",
+          sourceUrl: otherUrl,
+          embedUrl: `https://drive.google.com/file/d/${gdriveMatch[1]}/preview`,
+          imageUrl: "",
+          videoUrl: "",
+          title: "Video Kegiatan MTs Al Falaahiyyah",
+          description: "",
+        },
+      });
+    }
+
+    // 5c. Vimeo Video
+    const vimeoMatch = otherUrl.match(/vimeo\.com\/(?:video\/)?(\d+)/i);
+    if (vimeoMatch?.[1]) {
+      return NextResponse.json({
+        success: true,
+        data: {
+          sourceType: "social",
+          mediaType: "video",
+          sourceUrl: otherUrl,
+          embedUrl: `https://player.vimeo.com/video/${vimeoMatch[1]}`,
+          imageUrl: "",
+          videoUrl: "",
+          title: "Video Dokumentasi MTs Al Falaahiyyah",
+          description: "",
+        },
+      });
+    }
+
     let title = "";
     let description = "";
     let rawImageUrl = "";
+    let rawVideoUrl = "";
 
     try {
       const pageRes = await fetch(otherUrl, {
@@ -563,6 +696,7 @@ export async function POST(request: Request) {
         title = extractMetaContent(html, ["og:title", "twitter:title"]);
         description = extractMetaContent(html, ["og:description", "twitter:description", "description"]);
         rawImageUrl = extractMetaContent(html, ["og:image", "twitter:image"]);
+        rawVideoUrl = extractMetaContent(html, ["og:video", "og:video:secure_url"]);
       }
     } catch {
       // lanjut ke microlink
@@ -581,6 +715,7 @@ export async function POST(request: Request) {
             if (!title && mlData.title) title = mlData.title;
             if (!description && mlData.description) description = mlData.description;
             if (!rawImageUrl && mlData.image?.url) rawImageUrl = mlData.image.url;
+            if (!rawVideoUrl && mlData.video?.url) rawVideoUrl = mlData.video.url;
           }
         }
       } catch {
@@ -596,9 +731,11 @@ export async function POST(request: Request) {
       success: true,
       data: {
         sourceType: "social",
+        mediaType: rawVideoUrl ? "video" : "image",
         sourceUrl: otherUrl,
         embedUrl: "",
         imageUrl: finalImageUrl,
+        videoUrl: rawVideoUrl,
         title: finalTitle,
         description: finalCaption,
       },

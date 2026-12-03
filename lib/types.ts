@@ -30,6 +30,8 @@ export interface GalleryItem {
   description: string;
   category: "Kegiatan Belajar" | "Ekstrakurikuler" | "PHBI & Keagamaan" | "Prestasi" | "Fasilitas";
   imageUrl: string;
+  videoUrl?: string;
+  mediaType?: "image" | "video";
   date: string;
   sourceType?: SocialSourceType;
   sourceUrl?: string;

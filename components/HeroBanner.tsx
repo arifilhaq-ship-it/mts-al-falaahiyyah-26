@@ -14,6 +14,8 @@ import {
   ChevronRight,
 } from "./Icons";
 import { GalleryItem, NewsItem } from "@/lib/types";
+import GalleryMediaPlayer from "./GalleryMediaPlayer";
+import { isVideoGalleryItem, isDirectVideoUrl, getPlayableMedia } from "@/lib/media-utils";
 
 interface HeroBannerProps {
   heroImage?: string;
@@ -31,6 +33,11 @@ interface CarouselSlide {
   description: string;
   category: string;
   imageUrl: string;
+  videoUrl?: string;
+  mediaType?: "image" | "video";
+  sourceType?: GalleryItem["sourceType"];
+  sourceUrl?: string;
+  embedUrl?: string;
   date?: string;
 }
 
@@ -57,9 +64,14 @@ export default function HeroBanner({
   const slides: CarouselSlide[] = React.useMemo(() => {
     const list: CarouselSlide[] = [];
 
-    // 1. Masukkan semua item dari Galeri Kegiatan
+    // 1. Masukkan semua item dari Galeri Kegiatan (baik foto maupun video)
     for (const item of gallery) {
-      if (item.imageUrl && item.imageUrl.trim() !== "") {
+      const hasMedia =
+        (item.imageUrl && item.imageUrl.trim() !== "") ||
+        (item.videoUrl && item.videoUrl.trim() !== "") ||
+        (item.embedUrl && item.embedUrl.trim() !== "");
+
+      if (hasMedia) {
         list.push({
           id: `gal-${item.id}`,
           title: item.title || `Kegiatan Peserta Didik ${activeSchoolName}`,
@@ -67,7 +79,12 @@ export default function HeroBanner({
             item.description ||
             `Dokumentasi kegiatan peserta didik di ${activeSchoolName} Cikoneng Kulon, Ganeas, Sumedang.`,
           category: item.category || "Kegiatan Peserta Didik",
-          imageUrl: item.imageUrl,
+          imageUrl: item.imageUrl || "",
+          videoUrl: item.videoUrl || "",
+          mediaType: item.mediaType,
+          sourceType: item.sourceType,
+          sourceUrl: item.sourceUrl,
+          embedUrl: item.embedUrl,
           date: item.date,
         });
       }
@@ -114,6 +131,7 @@ export default function HeroBanner({
   const [direction, setDirection] = useState<"next" | "prev">("next");
   const [isPaused, setIsPaused] = useState(false);
   const [isFullViewOpen, setIsFullViewOpen] = useState(false);
+  const [isPlayingVideo, setIsPlayingVideo] = useState(false);
   const [fitMode, setFitMode] = useState<"contain" | "cover">("contain");
 
   const totalSlides = slides.length;
@@ -126,14 +144,19 @@ export default function HeroBanner({
     imageUrl: bannerPhoto,
   };
 
+  const activeSlideIsVideo = isVideoGalleryItem(activeSlide);
+  const activeSlidePlayable = Boolean(getPlayableMedia(activeSlide));
+
   const nextSlide = useCallback(() => {
     if (totalSlides <= 1) return;
+    setIsPlayingVideo(false);
     setDirection("next");
     setCurrentIndex((prev) => (prev + 1) % totalSlides);
   }, [totalSlides]);
 
   const prevSlide = useCallback(() => {
     if (totalSlides <= 1) return;
+    setIsPlayingVideo(false);
     setDirection("prev");
     setCurrentIndex((prev) => (prev - 1 + totalSlides) % totalSlides);
   }, [totalSlides]);
@@ -141,20 +164,21 @@ export default function HeroBanner({
   const goToSlide = useCallback(
     (idx: number) => {
       if (idx === safeIndex) return;
+      setIsPlayingVideo(false);
       setDirection(idx > safeIndex ? "next" : "prev");
       setCurrentIndex(idx);
     },
     [safeIndex]
   );
 
-  // Otomatis berganti slide setiap 5 detik
+  // Otomatis berganti slide setiap 5 detik (jeda saat kursor di atas, Full View, atau sedang memutar video)
   useEffect(() => {
-    if (totalSlides <= 1 || isPaused || isFullViewOpen) return;
+    if (totalSlides <= 1 || isPaused || isFullViewOpen || isPlayingVideo) return;
     const timer = setInterval(() => {
       nextSlide();
     }, 5000);
     return () => clearInterval(timer);
-  }, [totalSlides, isPaused, isFullViewOpen, nextSlide]);
+  }, [totalSlides, isPaused, isFullViewOpen, isPlayingVideo, nextSlide]);
 
   // Navigasi keyboard saat mode Full View (Layar Penuh) aktif
   useEffect(() => {
@@ -257,152 +281,245 @@ export default function HeroBanner({
           onMouseEnter={() => setIsPaused(true)}
           onMouseLeave={() => setIsPaused(false)}
         >
-          {/* Bingkai Utama Gambar Carousel Full View dengan Transisi Crossfade & Ken Burns Elegan */}
+          {/* Bingkai Utama Gambar & Video Carousel Full View dengan Transisi Crossfade & Ken Burns Elegan */}
           <div className="relative w-full h-[340px] sm:h-[460px] md:h-[560px] lg:h-[640px] overflow-hidden bg-emerald-950 select-none">
-            {/* Render Semua Slide Secara Berlapis untuk Transisi Crossfade + Scale yang Halus */}
-            {slides.map((slide, idx) => {
-              const isActive = idx === safeIndex;
-              return (
-                <div
-                  key={slide.id}
-                  aria-hidden={!isActive}
-                  className={`absolute inset-0 flex items-center justify-center transition-all duration-1000 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-                    isActive
-                      ? "opacity-100 z-10 scale-100 translate-x-0"
-                      : direction === "next"
-                      ? "opacity-0 z-0 scale-105 -translate-x-4 pointer-events-none"
-                      : "opacity-0 z-0 scale-105 translate-x-4 pointer-events-none"
-                  }`}
-                >
-                  {/* Ambient Blur Background agar Tidak Ada Ruang Kosong & Terlihat Mewah */}
-                  <img
-                    src={slide.imageUrl}
-                    alt=""
-                    aria-hidden="true"
-                    className="absolute inset-0 w-full h-full object-cover blur-2xl scale-110 opacity-45 pointer-events-none"
-                  />
-                  <div className="absolute inset-0 bg-gradient-to-t from-emerald-950/90 via-transparent to-emerald-950/40 pointer-events-none" />
-
-                  {/* Gambar Utama (Klik untuk Membuka Layar Penuh / Full View) */}
-                  <img
-                    src={slide.imageUrl}
-                    alt={slide.title}
-                    onClick={() => setIsFullViewOpen(true)}
-                    title="Klik untuk melihat gambar ukuran penuh (Full View)"
-                    className={`relative z-10 cursor-zoom-in transition-all duration-700 ${
-                      isActive ? "animate-kenburns" : ""
-                    } ${
-                      fitMode === "contain"
-                        ? "w-full h-full object-contain"
-                        : "w-full h-full object-cover"
-                    }`}
-                  />
-                </div>
-              );
-            })}
-
-            {/* Badge Atas Kiri: Label Galeri & Kategori */}
-            <div className="absolute top-3.5 left-3.5 sm:top-5 sm:left-5 z-20 flex flex-wrap items-center gap-2 pointer-events-none">
-              <span className="inline-flex items-center gap-1.5 bg-emerald-950/85 backdrop-blur-md border border-emerald-600/60 text-amber-300 text-[11px] sm:text-xs font-extrabold uppercase tracking-wider px-3 py-1.5 rounded-full shadow-lg">
-                <ImageIcon className="w-3.5 h-3.5 text-amber-400" />
-                <span>Galeri Kegiatan Peserta Didik</span>
-              </span>
-              {activeSlide.category && (
-                <span className="bg-amber-500 text-emerald-950 text-[11px] sm:text-xs font-black uppercase px-3 py-1 rounded-full shadow-md">
-                  {activeSlide.category}
-                </span>
-              )}
-            </div>
-
-            {/* Badge Atas Kanan: Tombol Full View, Mode Tampilan, Nomor Slide & Semua Galeri */}
-            <div className="absolute top-3.5 right-3.5 sm:top-5 sm:right-5 z-20 flex flex-wrap items-center justify-end gap-2">
-              {/* Tombol Ubah Mode Utuh vs Layar Penuh Bingkai */}
-              <button
-                type="button"
-                onClick={() =>
-                  setFitMode((prev) => (prev === "contain" ? "cover" : "contain"))
-                }
-                className="inline-flex items-center gap-1.5 bg-emerald-950/85 hover:bg-emerald-800 backdrop-blur-md border border-emerald-600/70 text-emerald-100 text-[11px] sm:text-xs font-bold px-3 py-1.5 rounded-full shadow-lg transition-all"
-                title={
-                  fitMode === "contain"
-                    ? "Ubah ke tampilan memenuhi seluruh bingkai"
-                    : "Ubah ke tampilan proporsi foto utuh"
-                }
-              >
-                <svg className="w-3.5 h-3.5 text-amber-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <rect x="3" y="3" width="18" height="18" rx="2" />
-                  <path d="M9 3v18M15 3v18M3 9h18M3 15h18" />
-                </svg>
-                <span className="hidden md:inline">
-                  {fitMode === "contain" ? "Penuhi Bingkai" : "Foto Utuh"}
-                </span>
-              </button>
-
-              {/* Tombol Perbesar Full View (Layar Penuh 100%) */}
-              <button
-                type="button"
-                onClick={() => setIsFullViewOpen(true)}
-                className="inline-flex items-center gap-1.5 bg-amber-500 hover:bg-amber-400 text-emerald-950 text-[11px] sm:text-xs font-extrabold px-3.5 py-1.5 rounded-full shadow-lg transition-all"
-                title="Buka gambar dalam tampilan layar penuh (Full View)"
-              >
-                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                  <polyline points="15 3 21 3 21 9" />
-                  <polyline points="9 21 3 21 3 15" />
-                  <line x1="21" y1="3" x2="14" y2="10" />
-                  <line x1="3" y1="21" x2="10" y2="14" />
-                </svg>
-                <span>Full View</span>
-              </button>
-
-              {totalSlides > 1 && (
-                <span className="bg-emerald-950/85 backdrop-blur-md border border-emerald-700/70 text-emerald-100 text-xs font-bold px-3 py-1.5 rounded-full shadow">
-                  {safeIndex + 1} / {totalSlides}
-                </span>
-              )}
-
-              <Link
-                href="/galeri"
-                className="hidden sm:inline-flex items-center gap-1 bg-emerald-900/85 hover:bg-amber-500 hover:text-emerald-950 text-emerald-100 text-xs font-bold px-3.5 py-1.5 rounded-full border border-emerald-600/60 transition-all shadow"
-              >
-                <span>Semua Galeri</span>
-                <ChevronRight className="w-3.5 h-3.5" />
-              </Link>
-            </div>
-
-            {/* Tombol Navigasi Kiri & Kanan */}
-            {totalSlides > 1 && (
-              <>
+            {isPlayingVideo && activeSlidePlayable ? (
+              /* Mode Pemutaran Video Langsung di Dalam Carousel */
+              <div className="relative w-full h-full z-20 bg-black flex items-center justify-center">
+                <GalleryMediaPlayer item={activeSlide} autoplay compact />
                 <button
                   type="button"
-                  onClick={prevSlide}
-                  aria-label="Foto Sebelumnya"
-                  className="absolute left-3 sm:left-5 top-1/2 -translate-y-1/2 z-20 w-10 h-10 sm:w-12 sm:h-12 rounded-full bg-emerald-950/75 hover:bg-amber-500 text-white hover:text-emerald-950 border border-emerald-600/60 backdrop-blur-md flex items-center justify-center shadow-xl transition-all duration-200 hover:scale-105 focus:outline-none"
+                  onClick={() => setIsPlayingVideo(false)}
+                  className="absolute top-3.5 right-3.5 sm:top-5 sm:right-5 z-30 inline-flex items-center gap-1.5 bg-emerald-950/90 hover:bg-amber-500 text-white hover:text-emerald-950 border border-emerald-600/70 text-xs font-extrabold px-4 py-2 rounded-full shadow-xl transition-all"
                 >
-                  <svg className="w-5 h-5 sm:w-6 sm:h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                    <polyline points="15 18 9 12 15 6" />
-                  </svg>
+                  <span>⏹ Tutup Video</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={nextSlide}
-                  aria-label="Foto Selanjutnya"
-                  className="absolute right-3 sm:right-5 top-1/2 -translate-y-1/2 z-20 w-10 h-10 sm:w-12 sm:h-12 rounded-full bg-emerald-950/75 hover:bg-amber-500 text-white hover:text-emerald-950 border border-emerald-600/60 backdrop-blur-md flex items-center justify-center shadow-xl transition-all duration-200 hover:scale-105 focus:outline-none"
-                >
-                  <svg className="w-5 h-5 sm:w-6 sm:h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                    <polyline points="9 18 15 12 9 6" />
-                  </svg>
-                </button>
-              </>
-            )}
-
-            {/* Baris Progress Bar Transisi Otomatis Elegan di Dasar Bingkai Foto */}
-            {totalSlides > 1 && !isPaused && !isFullViewOpen && (
-              <div className="absolute bottom-0 inset-x-0 h-1 bg-emerald-900/60 z-20 overflow-hidden">
-                <div
-                  key={`progress-${safeIndex}`}
-                  className="h-full bg-gradient-to-r from-amber-400 via-amber-300 to-amber-500 animate-slide-progress"
-                />
               </div>
+            ) : (
+              <>
+                {/* Render Semua Slide Secara Berlapis untuk Transisi Crossfade + Scale yang Halus */}
+                {slides.map((slide, idx) => {
+                  const isActive = idx === safeIndex;
+                  const slideIsVideo = isVideoGalleryItem(slide);
+                  const slideDirectVid =
+                    slide.videoUrl || (isDirectVideoUrl(slide.imageUrl) ? slide.imageUrl : "");
+                  const slideThumb =
+                    slide.imageUrl && !isDirectVideoUrl(slide.imageUrl) ? slide.imageUrl : "";
+
+                  return (
+                    <div
+                      key={slide.id}
+                      aria-hidden={!isActive}
+                      className={`absolute inset-0 flex items-center justify-center transition-all duration-1000 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                        isActive
+                          ? "opacity-100 z-10 scale-100 translate-x-0"
+                          : direction === "next"
+                          ? "opacity-0 z-0 scale-105 -translate-x-4 pointer-events-none"
+                          : "opacity-0 z-0 scale-105 translate-x-4 pointer-events-none"
+                      }`}
+                    >
+                      {/* Ambient Blur Background agar Tidak Ada Ruang Kosong & Terlihat Mewah */}
+                      {slideThumb && (
+                        <img
+                          src={slideThumb}
+                          alt=""
+                          aria-hidden="true"
+                          className="absolute inset-0 w-full h-full object-cover blur-2xl scale-110 opacity-45 pointer-events-none"
+                        />
+                      )}
+                      <div className="absolute inset-0 bg-gradient-to-t from-emerald-950/90 via-transparent to-emerald-950/40 pointer-events-none" />
+
+                      {/* Media Utama */}
+                      {slideThumb ? (
+                        <img
+                          src={slideThumb}
+                          alt={slide.title}
+                          onClick={() => {
+                            if (slideIsVideo && getPlayableMedia(slide)) {
+                              setIsPlayingVideo(true);
+                            } else {
+                              setIsFullViewOpen(true);
+                            }
+                          }}
+                          title={
+                            slideIsVideo
+                              ? "Klik untuk memutar video kegiatan"
+                              : "Klik untuk melihat gambar ukuran penuh (Full View)"
+                          }
+                          className={`relative z-10 ${
+                            slideIsVideo ? "cursor-pointer" : "cursor-zoom-in"
+                          } transition-all duration-700 ${
+                            isActive ? "animate-kenburns" : ""
+                          } ${
+                            fitMode === "contain"
+                              ? "w-full h-full object-contain"
+                              : "w-full h-full object-cover"
+                          }`}
+                        />
+                      ) : slideDirectVid ? (
+                        <video
+                          src={slideDirectVid}
+                          muted
+                          playsInline
+                          preload="metadata"
+                          onClick={() => setIsPlayingVideo(true)}
+                          className="relative z-10 w-full h-full object-contain bg-black cursor-pointer"
+                        />
+                      ) : (
+                        <div
+                          onClick={() => setIsPlayingVideo(true)}
+                          className="relative z-10 w-full h-full flex flex-col items-center justify-center bg-gradient-to-br from-emerald-950 via-slate-900 to-emerald-950 cursor-pointer gap-3"
+                        >
+                          <span className="text-sm font-bold text-amber-300">
+                            Dokumentasi Video {activeSchoolName}
+                          </span>
+                        </div>
+                      )}
+
+                      {/* Tombol Putar Video di Tengah Slide jika Slide adalah Video */}
+                      {isActive && slideIsVideo && getPlayableMedia(slide) && (
+                        <button
+                          type="button"
+                          onClick={() => setIsPlayingVideo(true)}
+                          aria-label="Putar Video"
+                          className="absolute z-20 flex flex-col items-center gap-2.5 group/play focus:outline-none"
+                        >
+                          <span className="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-amber-500/95 group-hover/play:bg-amber-400 text-emerald-950 flex items-center justify-center shadow-2xl ring-4 ring-white/40 group-hover/play:scale-110 transition-transform duration-300">
+                            <svg className="w-8 h-8 sm:w-10 sm:h-10 ml-1" viewBox="0 0 24 24" fill="currentColor">
+                              <polygon points="6 4 20 12 6 20 6 4" />
+                            </svg>
+                          </span>
+                          <span className="bg-emerald-950/85 backdrop-blur-md text-amber-300 border border-amber-400/50 text-xs sm:text-sm font-extrabold px-4 py-1.5 rounded-full shadow-xl">
+                            ▶ Putar Video
+                          </span>
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+
+                {/* Badge Atas Kiri: Label Galeri & Kategori */}
+                <div className="absolute top-3.5 left-3.5 sm:top-5 sm:left-5 z-20 flex flex-wrap items-center gap-2 pointer-events-none">
+                  <span className="inline-flex items-center gap-1.5 bg-emerald-950/85 backdrop-blur-md border border-emerald-600/60 text-amber-300 text-[11px] sm:text-xs font-extrabold uppercase tracking-wider px-3 py-1.5 rounded-full shadow-lg">
+                    <ImageIcon className="w-3.5 h-3.5 text-amber-400" />
+                    <span>Galeri Kegiatan Peserta Didik</span>
+                  </span>
+                  {activeSlideIsVideo && (
+                    <span className="bg-red-600 text-white text-[11px] sm:text-xs font-black uppercase px-3 py-1 rounded-full shadow-md">
+                      ▶ Video
+                    </span>
+                  )}
+                  {activeSlide.category && (
+                    <span className="bg-amber-500 text-emerald-950 text-[11px] sm:text-xs font-black uppercase px-3 py-1 rounded-full shadow-md">
+                      {activeSlide.category}
+                    </span>
+                  )}
+                </div>
+
+                {/* Badge Atas Kanan: Tombol Putar Video / Full View, Mode Tampilan, Nomor Slide & Semua Galeri */}
+                <div className="absolute top-3.5 right-3.5 sm:top-5 sm:right-5 z-20 flex flex-wrap items-center justify-end gap-2">
+                  {activeSlidePlayable && (
+                    <button
+                      type="button"
+                      onClick={() => setIsPlayingVideo(true)}
+                      className="inline-flex items-center gap-1.5 bg-red-600 hover:bg-red-500 text-white text-[11px] sm:text-xs font-extrabold px-3.5 py-1.5 rounded-full shadow-lg transition-all"
+                      title="Putar video langsung di beranda"
+                    >
+                      <span>▶ Putar Video</span>
+                    </button>
+                  )}
+
+                  {/* Tombol Ubah Mode Utuh vs Layar Penuh Bingkai */}
+                  {!activeSlideIsVideo && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setFitMode((prev) => (prev === "contain" ? "cover" : "contain"))
+                      }
+                      className="inline-flex items-center gap-1.5 bg-emerald-950/85 hover:bg-emerald-800 backdrop-blur-md border border-emerald-600/70 text-emerald-100 text-[11px] sm:text-xs font-bold px-3 py-1.5 rounded-full shadow-lg transition-all"
+                      title={
+                        fitMode === "contain"
+                          ? "Ubah ke tampilan memenuhi seluruh bingkai"
+                          : "Ubah ke tampilan proporsi foto utuh"
+                      }
+                    >
+                      <svg className="w-3.5 h-3.5 text-amber-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <rect x="3" y="3" width="18" height="18" rx="2" />
+                        <path d="M9 3v18M15 3v18M3 9h18M3 15h18" />
+                      </svg>
+                      <span className="hidden md:inline">
+                        {fitMode === "contain" ? "Penuhi Bingkai" : "Foto Utuh"}
+                      </span>
+                    </button>
+                  )}
+
+                  {/* Tombol Perbesar Full View (Layar Penuh 100%) */}
+                  <button
+                    type="button"
+                    onClick={() => setIsFullViewOpen(true)}
+                    className="inline-flex items-center gap-1.5 bg-amber-500 hover:bg-amber-400 text-emerald-950 text-[11px] sm:text-xs font-extrabold px-3.5 py-1.5 rounded-full shadow-lg transition-all"
+                    title="Buka media dalam tampilan layar penuh (Full View)"
+                  >
+                    <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                      <polyline points="15 3 21 3 21 9" />
+                      <polyline points="9 21 3 21 3 15" />
+                      <line x1="21" y1="3" x2="14" y2="10" />
+                      <line x1="3" y1="21" x2="10" y2="14" />
+                    </svg>
+                    <span>Full View</span>
+                  </button>
+
+                  {totalSlides > 1 && (
+                    <span className="bg-emerald-950/85 backdrop-blur-md border border-emerald-700/70 text-emerald-100 text-xs font-bold px-3 py-1.5 rounded-full shadow">
+                      {safeIndex + 1} / {totalSlides}
+                    </span>
+                  )}
+
+                  <Link
+                    href="/galeri"
+                    className="hidden sm:inline-flex items-center gap-1 bg-emerald-900/85 hover:bg-amber-500 hover:text-emerald-950 text-emerald-100 text-xs font-bold px-3.5 py-1.5 rounded-full border border-emerald-600/60 transition-all shadow"
+                  >
+                    <span>Semua Galeri</span>
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </Link>
+                </div>
+
+                {/* Tombol Navigasi Kiri & Kanan */}
+                {totalSlides > 1 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={prevSlide}
+                      aria-label="Slide Sebelumnya"
+                      className="absolute left-3 sm:left-5 top-1/2 -translate-y-1/2 z-20 w-10 h-10 sm:w-12 sm:h-12 rounded-full bg-emerald-950/75 hover:bg-amber-500 text-white hover:text-emerald-950 border border-emerald-600/60 backdrop-blur-md flex items-center justify-center shadow-xl transition-all duration-200 hover:scale-105 focus:outline-none"
+                    >
+                      <svg className="w-5 h-5 sm:w-6 sm:h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                        <polyline points="15 18 9 12 15 6" />
+                      </svg>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={nextSlide}
+                      aria-label="Slide Selanjutnya"
+                      className="absolute right-3 sm:right-5 top-1/2 -translate-y-1/2 z-20 w-10 h-10 sm:w-12 sm:h-12 rounded-full bg-emerald-950/75 hover:bg-amber-500 text-white hover:text-emerald-950 border border-emerald-600/60 backdrop-blur-md flex items-center justify-center shadow-xl transition-all duration-200 hover:scale-105 focus:outline-none"
+                    >
+                      <svg className="w-5 h-5 sm:w-6 sm:h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                        <polyline points="9 18 15 12 9 6" />
+                      </svg>
+                    </button>
+                  </>
+                )}
+
+                {/* Baris Progress Bar Transisi Otomatis Elegan di Dasar Bingkai Foto */}
+                {totalSlides > 1 && !isPaused && !isFullViewOpen && !isPlayingVideo && (
+                  <div className="absolute bottom-0 inset-x-0 h-1 bg-emerald-900/60 z-20 overflow-hidden">
+                    <div
+                      key={`progress-${safeIndex}`}
+                      className="h-full bg-gradient-to-r from-amber-400 via-amber-300 to-amber-500 animate-slide-progress"
+                    />
+                  </div>
+                )}
+              </>
             )}
           </div>
 
@@ -461,12 +578,21 @@ export default function HeroBanner({
                 )}
 
                 <div className="flex items-center gap-4">
+                  {activeSlidePlayable && (
+                    <button
+                      type="button"
+                      onClick={() => setIsPlayingVideo((prev) => !prev)}
+                      className="inline-flex items-center gap-1 text-xs font-extrabold text-amber-300 hover:text-amber-200 transition-colors"
+                    >
+                      <span>{isPlayingVideo ? "⏹ Tutup Video" : "▶ Putar Video"}</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => setIsFullViewOpen(true)}
                     className="inline-flex items-center gap-1 text-xs font-bold text-emerald-200 hover:text-amber-300 transition-colors"
                   >
-                    <span>Perbesar Gambar</span>
+                    <span>{activeSlideIsVideo ? "Full View Video" : "Perbesar Gambar"}</span>
                   </button>
                   <Link
                     href="/galeri"
@@ -515,17 +641,23 @@ export default function HeroBanner({
               </button>
             </div>
 
-            {/* Area Gambar Utama Full Screen */}
+            {/* Area Media Utama Full Screen (Mendukung Foto & Pemutaran Video) */}
             <div
               className="relative flex-1 flex items-center justify-center my-2 sm:my-4 overflow-hidden"
               onClick={(e) => e.stopPropagation()}
             >
-              <img
-                key={`full-${activeSlide.id}`}
-                src={activeSlide.imageUrl}
-                alt={activeSlide.title}
-                className="max-w-[96vw] max-h-[75vh] w-auto h-auto object-contain rounded-xl shadow-2xl transition-all duration-500"
-              />
+              {activeSlideIsVideo && activeSlidePlayable ? (
+                <div className="w-full max-w-5xl max-h-[75vh] rounded-xl overflow-hidden shadow-2xl bg-black">
+                  <GalleryMediaPlayer item={activeSlide} autoplay />
+                </div>
+              ) : (
+                <img
+                  key={`full-${activeSlide.id}`}
+                  src={activeSlide.imageUrl}
+                  alt={activeSlide.title}
+                  className="max-w-[96vw] max-h-[75vh] w-auto h-auto object-contain rounded-xl shadow-2xl transition-all duration-500"
+                />
+              )}
 
               {totalSlides > 1 && (
                 <>
